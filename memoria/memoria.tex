@@ -48,12 +48,12 @@ conoce las normas: solo recibe puntos según lo bien que conduce, y a partir de 
 tiene que aprender que hacer. Esto es el aprendizaje por refuerzo.
 
 Elegí este problema porque tiene una dificultad interesante: muchas veces el error se paga tarde.
-Si el coche va pegado al de delante, en ese momento no pasa nada, pero unos segundos después ya no
+Si el coche va pegado al de delante en ese momento no pasa nada, pero unos segundos después ya no
 puede frenar y choca. El coche tiene que aprender que el fallo fue la decisión de antes, no la del
-momento del choque. Es una idea parecida a la del piloto automático de los coches actuales, pero
+momento del choque. Es una idea parecida a la del piloto automático de los coches actuales pero
 mucho más simplificada.
 
-El objetivo es que el coche aprenda a ir \emph{rápido pero sin chocar}. Para ello planteo el
+El objetivo es que el coche aprenda a ir \emph{rápido pero sin chocar}. Para ello, planteo el
 problema como un MDP (Sección~\ref{sec:mdp}), lo resuelvo con tres algoritmos, DQN, Double DQN y
 Dueling DQN (Sección~\ref{sec:metodos}), y los comparo con dos agentes que no aprenden: uno que
 conduce al azar y una regla sencilla. Para que la comparación sea justa uso varias semillas, un
@@ -72,7 +72,7 @@ tráfico y tarda menos en calcularse, así que puedo entrenar en pocos minutos.
 \paragraph{Estados (lo que ve el coche).} Una tabla de $5\times5$ números: una fila para mi coche y
 otra para cada uno de los 4 coches más cercanos. De cada coche se guarda si existe, su posición
 ($x$, $y$) y su velocidad ($v_x$, $v_y$). Las posiciones de los otros coches son relativas al mío y
-están escaladas para que queden entre $-1$ y $1$. En total son 25 números con decimales, así que
+están escaladas para que queden entre $-1$ y $1$. En total son 25 números con decimales así que
 hay infinitas situaciones posibles. Por eso no puedo usar una tabla Q y uso una red neuronal.
 
 \paragraph{Acciones.} 5 acciones: cambiar al carril izquierdo, mantenerse, cambiar al carril
@@ -103,7 +103,7 @@ en cuenta más o menos lo que pasará en los próximos 10 segundos. El barrido
 
 \paragraph{Fin de la partida.} La partida puede acabar de dos formas: porque el coche choca o porque
 se llega a los 30 segundos. No es lo mismo: si choca, ya no hay más puntos que ganar; si se acaba
-el tiempo, el coche podria haber seguido ganando puntos. Por eso, al calcular el objetivo de Bellman,
+el tiempo, el coche podria haber seguido ganando puntos. Por eso al calcular el objetivo de Bellman
 solo quito la parte del futuro cuando hay choque.
 
 % ---------------------------------------------------------------- 3
@@ -258,7 +258,7 @@ puntos (y cuántas llegan).}
 
 \textbf{Ampliaciones.} Quitar la memoria de experiencias es lo que más daño hace
 (Fig.~\ref{fig:extras}): el coche baja a $11.7\pm2.2$ puntos y solo el 21\,\% de las partidas acaba
-sin choque, porque aprende de segundos seguidos, que se parecen mucho entre si. Quitar la red objetivo,
+sin choque, porque aprende de segundos seguidos, que se parecen mucho entre si. Quitar la red objetivo
 en cambio, casi no cambia nada ($20.8\pm0.8$). Tiene sentido: con $C=10$ la copia se actualiza tan a
 menudo que ya es casi igual que la red principal. El reward shaping da la mejor nota de todas
 ($22.2\pm0.8$) y llega a 22 puntos mucho antes (7\,333 pasos de media, frente a 12\,750 de DQN), pero
@@ -276,7 +276,7 @@ no hace que el coche choque menos (58\,\%): le ayuda a aprender más rápido, no
 
 \textbf{Double y Dueling no mejoran a DQN.} Estas mejoras ayudan sobre todo cuando las notas Q son
 grandes y la sobreestimación es un problema. Aquí hay solo 5 acciones, partidas de 30 segundos y
-$\gamma=0.8$, así que las notas son pequeñas y el error también. Además, ajusté los hiperparámetros con
+$\gamma=0.8$, así que las notas son pequeñas y el error también. Además ajusté los hiperparámetros con
 DQN, y eso puede favorecerle.
 
 \textbf{Rápido o seguro.} La recompensa premia mucho la velocidad y chocar solo cuesta los puntos
