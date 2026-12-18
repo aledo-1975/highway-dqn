@@ -1,0 +1,5 @@
+# Método 3 / ampliación (no visto en clase): Dueling DQN (Wang et al., 2016)
+base: base.yaml
+name: dueling_dqn
+agent:
+  dueling: true

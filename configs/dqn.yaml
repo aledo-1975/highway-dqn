@@ -1,0 +1,3 @@
+# Método 1: DQN (Mnih et al., 2015)
+base: base.yaml
+name: dqn

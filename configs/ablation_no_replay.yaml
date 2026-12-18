@@ -1,0 +1,5 @@
+# Ablation: DQN sin memoria de repetición (solo el último mini-lote)
+base: base.yaml
+name: dqn_no_replay
+agent:
+  use_replay: false

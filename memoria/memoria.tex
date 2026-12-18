@@ -1,0 +1,329 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[spanish,es-noshorthands]{babel}
+\usepackage[margin=2.2cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{caption}
+\usepackage{float}
+\captionsetup{font=small}
+\graphicspath{{../figures/}}
+
+% Marca en rojo lo que hay que completar con TUS resultados. Antes de entregar: buscar \pendiente
+\newcommand{\pendiente}[1]{\textcolor{red}{\textbf{[PENDIENTE: #1]}}}
+
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.25em}
+\begin{document}
+
+% ---------------------------------------------------------------- Portada
+\begin{titlepage}
+\centering
+\vspace*{3cm}
+{\Large Introducción a la Inteligencia Artificial\par}
+\vspace{0.5cm}
+{\large Grado en Ciencia de Datos e Inteligencia Artificial · UMH · Curso 2026/27\par}
+\vspace{2.5cm}
+{\huge\bfseries Conducción en autopista con aprendizaje por refuerzo:\\[0.3cm] DQN, Double DQN y Dueling DQN en \texttt{highway-fast-v0}\par}
+\vspace{2.5cm}
+{\Large Samuel Aledo Seva\par}
+\vspace{1cm}
+{\large Repositorio: \url{https://github.com/aledo-1975/highway-dqn}\par}
+\vfill
+{\large 18 de diciembre de 2026\par}
+\end{titlepage}
+
+% ---------------------------------------------------------------- 1
+% ---------------------------------------------------------------- 1
+\section{Introducción}
+
+\hspace*{1.5em}En este trabajo enseño a un coche a conducir solo por una autopista con tráfico. El coche no
+conoce las normas: solo recibe puntos según lo bien que conduce, y a partir de esos puntos
+tiene que aprender que hacer. Esto es el aprendizaje por refuerzo.
+
+Elegí este problema porque tiene una dificultad interesante: muchas veces el error se paga tarde.
+Si el coche va pegado al de delante, en ese momento no pasa nada, pero unos segundos después ya no
+puede frenar y choca. El coche tiene que aprender que el fallo fue la decisión de antes, no la del
+momento del choque. Es una idea parecida a la del piloto automático de los coches actuales, pero
+mucho más simplificada.
+
+El objetivo es que el coche aprenda a ir \emph{rápido pero sin chocar}. Para ello planteo el
+problema como un MDP (Sección~\ref{sec:mdp}), lo resuelvo con tres algoritmos, DQN, Double DQN y
+Dueling DQN (Sección~\ref{sec:metodos}), y los comparo con dos agentes que no aprenden: uno que
+conduce al azar y una regla sencilla. Para que la comparación sea justa uso varias semillas, un
+barrido de hiperparámetros y una evaluación separada del entrenamiento
+(Secciones~\ref{sec:diseno} y~\ref{sec:resultados}).
+
+% ---------------------------------------------------------------- 2
+\section{Entorno y formulación como MDP}\label{sec:mdp}
+
+Uso el simulador \texttt{highway-fast-v0} de la libreria HighwayEnv, que funciona
+con \texttt{reset()} y \texttt{step()} como Gymnasium. Es una autopista recta de 3 carriles con 20
+coches más, que conduce el propio simulador con unas reglas fijas. Mi coche toma una decisión por
+segundo y cada partida (episodio) dura 30 segundos. Es la versión rápida del simulador: tiene menos
+tráfico y tarda menos en calcularse, así que puedo entrenar en pocos minutos.
+
+\paragraph{Estados (lo que ve el coche).} Una tabla de $5\times5$ números: una fila para mi coche y
+otra para cada uno de los 4 coches más cercanos. De cada coche se guarda si existe, su posición
+($x$, $y$) y su velocidad ($v_x$, $v_y$). Las posiciones de los otros coches son relativas al mío y
+están escaladas para que queden entre $-1$ y $1$. En total son 25 números con decimales, así que
+hay infinitas situaciones posibles. Por eso no puedo usar una tabla Q y uso una red neuronal.
+
+\paragraph{Acciones.} 5 acciones: cambiar al carril izquierdo, mantenerse, cambiar al carril
+derecho, acelerar y frenar. El simulador se encarga de mover el volante y el acelerador.
+
+\paragraph{Recompensa (los puntos).} Uso la que trae el simulador. Cada segundo el coche gana
+entre 0 y 1 punto según esta fórmula:
+{\small\[
+r_t = \frac{\,c_{\text{col}}\cdot \mathbf{1}[\text{choque}] + c_{\text{der}}\cdot\frac{\text{carril}}{\text{carriles}-1} + c_{\text{vel}}\cdot\operatorname{clip}\!\left(\tfrac{v-20}{30-20},0,1\right) - c_{\text{col}}\,}{c_{\text{vel}}+c_{\text{der}}-c_{\text{col}}},
+\]}
+con $c_{\text{col}}=-1$, $c_{\text{der}}=0.1$ y $c_{\text{vel}}=0.4$. Cada parte significa lo siguiente:
+\begin{itemize}
+\item \textbf{Velocidad} ($c_{\text{vel}}$): da más puntos cuanto más rápido va, entre 20\,m/s (72\,km/h)
+y 30\,m/s (108\,km/h). Por debajo de 72\,km/h no gana nada por velocidad, y por encima de 108\,km/h
+no gana más.
+\item \textbf{Carril derecho} ($c_{\text{der}}$): un pequeño extra si va por el carril de la derecha.
+\item \textbf{Choque} ($c_{\text{col}}$): si choca, pierde la mayor parte del punto de ese segundo.
+\item \textbf{El denominador} solo sirve para que el resultado quede entre 0 y 1.
+\end{itemize}
+Por ejemplo, yendo a 108\,km/h por la derecha gana 1 punto por segundo, y yendo a 72\,km/h por la
+derecha, unos 0.73. Como la partida dura 30 segundos, el máximo es 30 puntos. Además, chocar acaba
+la partida, así que el coche pierde todos los puntos que le quedaban por ganar.
+
+\paragraph{Factor de descuento ($\gamma$).} Indica cuanto le importa al coche el futuro. Va de 0 a 1:
+cuanto más cerca de 1, más lejos mira. Empecé con $\gamma=0.9$, que quiere decir que el coche tiene
+en cuenta más o menos lo que pasará en los próximos 10 segundos. El barrido
+(Sección~\ref{sec:diseno}) eligió al final $\gamma=0.8$, que es mirar unos 5 segundos hacia delante.
+
+\paragraph{Fin de la partida.} La partida puede acabar de dos formas: porque el coche choca o porque
+se llega a los 30 segundos. No es lo mismo: si choca, ya no hay más puntos que ganar; si se acaba
+el tiempo, el coche podria haber seguido ganando puntos. Por eso, al calcular el objetivo de Bellman,
+solo quito la parte del futuro cuando hay choque.
+
+% ---------------------------------------------------------------- 3
+\section{Métodos}\label{sec:metodos}
+
+\paragraph{Agentes de referencia.} Para saber si mi coche aprende de verdad, lo comparo con dos
+agentes que no aprenden: (1) \textbf{Aleatorio}, que elige cada acción al azar; y (2) \textbf{Regla},
+una regla escrita a mano: si hay un coche delante en mi carril a menos de 25\,m, frena; si no,
+acelera. Nunca cambia de carril.
+
+\paragraph{DQN.} Una red neuronal recibe los 25 números y devuelve una nota
+$Q(s,a)$ para cada una de las 5 acciones. El coche elige la acción con la nota más alta. La red tiene
+dos capas ocultas de 256 neuronas ($25\to256\to256\to5$). Para aprender, después de cada acción
+calculo un objetivo con la ecuación de Bellman: los puntos que acaba de ganar más lo que espera ganar
+después,
+\begin{equation}
+y = r + \gamma\,(1-d)\,\max_{a'} Q(s',a';\theta^-),
+\label{eq:dqn}
+\end{equation}
+donde $d=1$ si la partida acabó por choque. Luego corrijo un poco los pesos de la red para que su
+nota se acerque a ese objetivo. Para medir el error uso la pérdida de Huber: con errores pequeños la corrección es proporcional al error, y con errores grandes (más de 1) la corrección tiene un tope, para que un error muy grande no cambie la red de golpe.
+
+DQN añade dos piezas para que el aprendizaje funcione:
+\begin{itemize}
+\item \textbf{Memoria de experiencias}: el coche guarda cada segundo lo que ha pasado (donde estaba,
+que hizo, cuantos puntos ganó y donde acabó). Para aprender no usa solo el último segundo, sino 32
+recuerdos al azar de la memoria. Así no aprende siempre de situaciones casi iguales seguidas y
+aprovecha mejor lo que ya ha vivido.
+\item \textbf{Red objetivo} ($\theta^-$): una copia de la red que se usa para calcular el objetivo
+$y$. Se actualiza cada $C$ pasos, y así el objetivo no cambia en cada corrección y el entrenamiento
+es más estable.
+\end{itemize}
+Para explorar, al principio el coche elige muchas acciones al azar y poco a poco cada vez menos
+($\varepsilon$ baja de 1 a 0.05 en los primeros 10\,000 pasos).
+
+\paragraph{Double DQN.} En la ecuación~(\ref{eq:dqn}), la misma red elige la
+mejor acción y le pone la nota. Como coger siempre el máximo favorece las notas que por error han
+salido altas, DQN tiende a ser demasiado optimista (sobreestima). Double DQN separa las dos cosas: la
+red principal \emph{elige} la acción y la red objetivo le \emph{pone la nota}:
+\begin{equation}
+y = r + \gamma\,(1-d)\,Q\!\big(s',\ \arg\max_{a'} Q(s',a';\theta);\ \theta^-\big).
+\end{equation}
+En el código es un cambio de una sola línea (\texttt{dqn.py}, en \texttt{if self.double}).
+
+\paragraph{Dueling DQN.} Cambia la forma de la red, no el objetivo. Después de la primera capa (256 neuronas), la red
+se divide en dos ramas, cada una con su propia capa de 256 neuronas: $V(s)$, que dice lo buena que es la situación, y $A(s,a)$,
+que dice cuanto mejor o peor es cada acción. La nota final se obtiene juntando las dos:
+\begin{equation}
+Q(s,a)=V(s)+A(s,a)-\tfrac{1}{|\mathcal{A}|}\textstyle\sum_{a'}A(s,a').
+\end{equation}
+Se resta la media de $A$ para que la división sea única. La idea es que muchas veces (por ejemplo,
+con la carretera libre) da casi igual lo que haga el coche, y así la red aprende antes cuanto vale
+cada situación.
+
+\paragraph{Ampliaciones.} (a) \textbf{Reward shaping}: le quito al coche unos pocos puntos cuando va
+a menos de 20\,m del coche de delante, como si le enseñara la distancia de seguridad. En concreto
+resto $\beta\max(0,(20-d)/20)$, con $d$ la distancia en metros y $\beta=0.2$. Para comparar, la
+evaluación se hace siempre con los puntos originales. (b) \textbf{Ablation}: quito piezas de DQN
+para ver que aporta cada una: DQN sin red objetivo y DQN sin memoria de experiencias.
+
+\paragraph{Implementación.} Todo lo he programado en Python con PyTorch, sin usar librerias de
+aprendizaje por refuerzo ya hechas. Estos son los ajustes que comparten los tres métodos:
+\begin{itemize}
+\item Para corregir los pesos uso Adam, un método estándar que ajusta solo cuanto cambia cada peso.
+\item Cada corrección usa 32 recuerdos al azar, y la memoria guarda las últimas 15\,000 experiencias.
+\item Los primeros 1\,000 pasos el coche conduce al azar, solo para llenar la memoria antes de empezar a aprender.
+\item Hace una corrección por cada paso, y cada corrección tiene un tamaño máximo, para que la red no cambie de golpe.
+\end{itemize}
+La tasa de aprendizaje ($\alpha$), cada cuanto se copia la red objetivo ($C$) y $\gamma$ los elegí con
+el barrido: $\alpha=0.003$, $C=10$ pasos y $\gamma=0.8$, iguales para los tres métodos.
+
+% ---------------------------------------------------------------- 4
+\section{Diseño experimental}\label{sec:diseno}
+
+\begin{itemize}
+\item \textbf{Presupuesto}: lo fijé antes de empezar. Cada entrenamiento dura 20\,000 pasos (unas
+670 partidas si no choca), igual para todos los métodos.
+\item \textbf{Semillas}: una semilla fija el azar (pesos iniciales, exploración y tráfico). Repetir
+con otra semilla es como repetir el experimento con otra suerte. Uso 5 semillas para la comparación
+principal y 3 para el barrido y las ampliaciones. Fijo las semillas de Python, NumPy, PyTorch y el
+simulador.
+\item \textbf{Evaluación separada}: cada 1\,000 pasos paro el entrenamiento y hago un examen de 10
+partidas sin explorar ($\varepsilon=0$); la media da la curva de aprendizaje. Al final hago un examen
+de 50 partidas con semillas que no se usan al entrenar. Los agentes de referencia se evalúan con esas
+mismas partidas.
+\item \textbf{Métricas}: puntos medios $\pm$ desviación típica entre semillas, porcentaje de partidas
+sin chocar, velocidad media, pasos hasta llegar a 22 puntos y tiempo de entrenamiento. El umbral de
+22 lo fijé antes de los experimentos: yendo despacio (20\,m/s) por la derecha sin chocar se sacan unos
+22 puntos, así que pasar de 22 exige ir rápido \emph{y} sin chocar.
+\item \textbf{Barrido de hiperparámetros}: con DQN, cambio un ajuste cada vez y pruebo 5 valores de
+cada uno, con 3 semillas por valor (45 entrenamientos):
+$\alpha\in\{10^{-4},3\cdot10^{-4},5\cdot10^{-4},10^{-3},3\cdot10^{-3}\}$,
+$C\in\{10,50,200,500,1000\}$ y $\gamma\in\{0.7,0.8,0.9,0.95,0.99\}$. Los valores elegidos se usan
+en los tres métodos.
+\item \textbf{Ordenador}: solo CPU (Intel Xeon a 2,3\,GHz, 4 núcleos, 15\,GB de RAM), con 4
+entrenamientos a la vez. Cada uno tarda unos 8,5\,min; los 69 entrenamientos (45 del barrido, 15 de la comparación y 9 de las ampliaciones), unas 3 horas en total.
+\end{itemize}
+
+% ---------------------------------------------------------------- 5
+\section{Resultados}\label{sec:resultados}
+
+\textbf{Barrido.} En la Figura~\ref{fig:sweep} cada gráfico cambia un solo ajuste. Los puntos azules
+son los puntos que saca el coche (media de 3 entrenamientos), los naranjas el porcentaje de partidas
+sin chocar, y las barras verticales indican cuanto cambian los 3 entrenamientos entre si (barra larga =
+depende mucho de la suerte).
+\begin{itemize}
+\item \textbf{Tasa de aprendizaje} (gráfico del centro): es el ajuste que más influye. Con el valor más
+bajo (0.0001) el coche saca solo 14.7 puntos, porque corrige tan poco que en 20\,000 pasos casi no le
+da tiempo a aprender. Al subirla va mejorando hasta 21.6 puntos con 0.003. Entre su peor y su mejor
+valor hay casi 7 puntos de diferencia.
+\item \textbf{Copia de la red objetivo} (derecha): funciona mejor si se copia a menudo, cada 10 pasos
+(22.1 puntos).
+\item \textbf{Gamma} (izquierda): entre 0.7 y 0.95 casi no hay diferencia (entre 18.4 y 19.3 puntos),
+pero con 0.99 empeora mucho (15 puntos).
+\end{itemize}
+Elegí el mejor valor de cada uno: tasa de aprendizaje 0.003, copiar la red cada 10 pasos y
+$\gamma=0.8$. Como 0.003 es el valor más alto que probé, puede que uno algo mayor funcione aun mejor.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{sweep.pdf}
+\caption{Barrido de hiperparámetros con DQN. Puntos finales (azul, media $\pm$ d.t. de 3
+semillas) y porcentaje de partidas sin choque (naranja) para cada valor.}
+\label{fig:sweep}
+\end{figure}
+
+\textbf{Comparación.} Los tres métodos ganan claramente a los dos agentes de referencia
+(Fig.~\ref{fig:curvas} y Tabla~\ref{tab:resultados}): DQN saca $21.1\pm1.5$ puntos, Double DQN
+$20.8\pm1.8$ y Dueling DQN $20.7\pm0.9$, frente a $17.5\pm1.1$ de la regla y $8.3\pm0.2$ del
+aleatorio. Las curvas pasan a la regla hacia el paso 8\,000 y siguen subiendo hasta el final. Entre
+los tres métodos, en cambio, las curvas van casi juntas: con 5 semillas la diferencia es tan pequeña
+que no puedo decir que ninguno gane a DQN. Lo que cambia respecto a la regla es la forma de conducir:
+mis agentes van a unos 100\,km/h (27--28\,m/s), frente a los 84\,km/h de la regla, y por eso sacan más
+puntos. Pero \emph{no} chocan menos: terminan sin chocar entre el 50 y el 61\,\% de las partidas,
+igual que la regla (58\,\%).
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.9\linewidth]{learning_curves.pdf}
+\caption{Curvas de aprendizaje (examen sin explorar cada 1\,000 pasos, media $\pm$ d.t. de 5 semillas).
+Líneas discontinuas: agentes de referencia.}
+\label{fig:curvas}
+\end{figure}
+\begin{table}[H]
+\centering\small
+\resizebox{\linewidth}{!}{\input{../figures/results_table.tex}}
+\caption{Examen final sin explorar (50 partidas por semilla; media $\pm$ d.t. entre semillas; entre
+paréntesis, el número de semillas). ``Pasos hasta umbral'': media de las semillas que llegan a 22
+puntos (y cuántas llegan).}
+\label{tab:resultados}
+\end{table}
+
+\textbf{Ampliaciones.} Quitar la memoria de experiencias es lo que más daño hace
+(Fig.~\ref{fig:extras}): el coche baja a $11.7\pm2.2$ puntos y solo el 21\,\% de las partidas acaba
+sin choque, porque aprende de segundos seguidos, que se parecen mucho entre si. Quitar la red objetivo,
+en cambio, casi no cambia nada ($20.8\pm0.8$). Tiene sentido: con $C=10$ la copia se actualiza tan a
+menudo que ya es casi igual que la red principal. El reward shaping da la mejor nota de todas
+($22.2\pm0.8$) y llega a 22 puntos mucho antes (7\,333 pasos de media, frente a 12\,750 de DQN), pero
+no hace que el coche choque menos (58\,\%): le ayuda a aprender más rápido, no a conducir más seguro.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\linewidth]{extras.pdf}
+\caption{Ampliaciones frente a DQN (3 semillas): reward shaping y ablation.}
+\label{fig:extras}
+\end{figure}
+
+% ---------------------------------------------------------------- 6
+\section{Discusión y limitaciones}
+
+\textbf{Double y Dueling no mejoran a DQN.} Estas mejoras ayudan sobre todo cuando las notas Q son
+grandes y la sobreestimación es un problema. Aquí hay solo 5 acciones, partidas de 30 segundos y
+$\gamma=0.8$, así que las notas son pequeñas y el error también. Además, ajusté los hiperparámetros con
+DQN, y eso puede favorecerle.
+
+\textbf{Rápido o seguro.} La recompensa premia mucho la velocidad y chocar solo cuesta los puntos
+que quedaban. Como el coche mira solo unos 5 segundos hacia delante, le sale a cuenta arriesgar: va a
+100\,km/h y choca en la mitad de las partidas. En el barrido vi el caso contrario: con $C=10$ y los
+demás valores iniciales ($\alpha=5\cdot10^{-4}$, $\gamma=0.9$), el coche aprendió a ir despacio por la
+derecha (77\,km/h) y casi no chocaba (96\,\% sin choque). Encontró una forma segura de ganar puntos y
+dejó de probar otras, así que no descubrió que yendo rápido ganaba más. Esto es un \emph{óptimo
+local}: una solución buena, pero no la mejor. Al juntar los tres mejores valores del barrido, el
+comportamiento cambia, lo que indica que los ajustes se influyen entre si.
+
+\textbf{Qué no funcionó.} Mi primer modelo de prueba, con los ajustes iniciales, aprendió a frenar
+casi siempre y no buscaba el carril derecho; el barrido me sirvió para salir de ahí. El reward shaping,
+que esperaba que redujera los choques, no lo consiguió: lo que el coche pierde por ir pegado (como
+mucho 0.2 por segundo) es poco comparado con lo que gana por ir rápido.
+
+\paragraph{Limitaciones.} El simulador es muy sencillo: 3 carriles, coches con reglas fijas y una
+decisión por segundo. 20\,000 pasos de entrenamiento son pocos, y con más pasos el resultado podria
+cambiar. El barrido cambia un ajuste cada vez, así que no ve como se influyen entre si, y lo hice con
+DQN, lo que puede favorecerle. Con 3--5 semillas, las diferencias pequeñas no son concluyentes.
+
+% ---------------------------------------------------------------- 7
+\section{Conclusiones}
+
+Un agente DQN programado desde cero aprende en 20\,000 pasos (unos 9 minutos de CPU) a conducir mejor
+que una regla escrita a mano: saca unos 21 puntos de 30 frente a 17.5, porque va unos 15\,km/h más
+rápido. Double DQN y Dueling DQN funcionan igual de bien, pero no mejoran a DQN en este problema, así
+que aquí basta con DQN. La memoria de experiencias es la pieza imprescindible, la tasa de aprendizaje
+es el ajuste que más influye y el reward shaping hace que aprenda antes. El punto débil es la
+seguridad: los agentes chocan en torno a la mitad de las partidas. Con más tiempo probaria a entrenar
+más pasos y a castigar más los choques.
+
+% ---------------------------------------------------------------- 8
+\section{Declaración de uso de IA}
+
+He usado Claude (Anthropic) durante todo el trabajo. La mayor parte del código está hecha con Claude. Para guiarme he usado los
+temas 6 (MDP y aprendizaje por refuerzo) y 7 (Deep Q-Networks) de la asignatura, y lo que no
+entendia me lo ha ido explicando Claude paso a paso, primero para poder hacerlo y después para
+entenderlo. También me he ayudado de Claude para hacer esta memoria, porque no sabia como afrontar una memoria seria: me ha guiado en la estructura y, como está hecha con latex y yo no lo conocia, he ido aprendiendo a usarlo con su ayuda.
+
+% ---------------------------------------------------------------- Referencias
+\begin{thebibliography}{9}
+\bibitem{t6} Tema 6: MDP y Aprendizaje por refuerzo. Introducción a la Inteligencia Artificial, UMH, curso 2026/27.
+\bibitem{t7} Tema 7 (parte 1): Deep Q-Networks. Introducción a la Inteligencia Artificial, UMH, curso 2026/27.
+\bibitem{highwayenv} E. Leurent. HighwayEnv: simulador de conducción en autopista.
+\url{https://github.com/Farama-Foundation/HighwayEnv}.
+\bibitem{claude} Claude (Anthropic). Asistente de IA usado durante el trabajo. \url{https://claude.ai}.
+\end{thebibliography}
+
+\end{document}

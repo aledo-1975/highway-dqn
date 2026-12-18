@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+videos/
+memoria/*.aux
+memoria/*.log
+memoria/*.out
+memoria/*.toc

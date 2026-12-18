@@ -1,0 +1,9 @@
+# Punto de partida del barrido: DQN con los valores iniciales (antes de elegir con el barrido).
+# Se deja fijo para que scripts/sweep.py reproduzca exactamente el barrido de la memoria,
+# aunque base.yaml ya tenga los valores elegidos.
+base: dqn.yaml
+name: dqn
+agent:
+  gamma: 0.9
+  lr: 0.0005
+  target_update: 50

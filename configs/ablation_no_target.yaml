@@ -1,0 +1,5 @@
+# Ablation: DQN sin red objetivo
+base: base.yaml
+name: dqn_no_target
+agent:
+  use_target_net: false

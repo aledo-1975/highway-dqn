@@ -1,0 +1,37 @@
+# Configuración base compartida por todos los experimentos.
+# Los demás YAML heredan de este con "base: base.yaml" y solo cambian lo necesario.
+name: base
+
+env:
+  id: highway-fast-v0
+  config: {}            # se usa la configuración por defecto de highway-fast-v0
+
+shaping:
+  enabled: false
+  d_safe: 20.0          # metros
+  beta: 0.2
+
+agent:
+  double: false
+  dueling: false
+  use_target_net: true
+  use_replay: true
+  hidden: [256, 256]
+  gamma: 0.8           # elegido con el barrido (configs/experiments.yaml)
+  lr: 0.003            # elegido con el barrido
+  batch_size: 32
+  buffer_size: 15000
+  target_update: 10     # elegido con el barrido; cada cuántas actualizaciones se copia la red online en la objetivo
+  grad_clip: 10.0
+  eps_start: 1.0
+  eps_end: 0.05
+  eps_decay_steps: 10000
+
+train:
+  total_steps: 20000        # presupuesto fijo = criterio de parada (declarado de antemano)
+  learning_starts: 1000     # pasos aleatorios antes de empezar a actualizar
+  train_freq: 1             # una actualización por paso de entorno
+  eval_every: 1000          # evaluación voraz periódica (para la curva y la eficiencia)
+  eval_episodes: 10
+  final_eval_episodes: 50   # evaluación final voraz
+  return_threshold: 22.0    # umbral fijado de antemano para la eficiencia de muestras

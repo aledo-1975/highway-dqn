@@ -1,0 +1,21 @@
+# Plan completo de experimentos. Lo leen scripts/run_main.py y scripts/sweep.py
+seeds_main: [0, 1, 2, 3, 4]        # 5 semillas para la comparación principal
+methods:                           # comparación principal (mismas condiciones)
+  - dqn.yaml
+  - double_dqn.yaml
+  - dueling_dqn.yaml
+extras:                            # ampliaciones (3 semillas)
+  seeds: [0, 1, 2]
+  configs:
+    - dqn_shaping.yaml
+    - ablation_no_target.yaml
+    - ablation_no_replay.yaml
+
+# Barrido de hiperparámetros (uno a uno, sobre DQN). >= 2 hiperparámetros x 5 valores
+sweep:
+  base_config: sweep_base.yaml   # valores iniciales; los elegidos están en base.yaml
+  seeds: [0, 1, 2]
+  params:
+    agent.lr: [0.0001, 0.0003, 0.0005, 0.001, 0.003]
+    agent.target_update: [10, 50, 200, 500, 1000]
+    agent.gamma: [0.7, 0.8, 0.9, 0.95, 0.99]

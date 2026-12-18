@@ -1,0 +1,5 @@
+# Baselines: agente aleatorio y regla (acelerar si libre, frenar si hay coche cerca)
+base: base.yaml
+name: baselines
+rule:
+  safe_distance_m: 25.0

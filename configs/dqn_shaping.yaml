@@ -1,0 +1,5 @@
+# Ampliación: DQN con reward shaping (penaliza ir pegado al de delante)
+base: base.yaml
+name: dqn_shaping
+shaping:
+  enabled: true

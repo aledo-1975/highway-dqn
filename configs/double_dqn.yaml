@@ -1,0 +1,5 @@
+# Método 2 (no visto en clase): Double DQN (van Hasselt et al., 2016)
+base: base.yaml
+name: double_dqn
+agent:
+  double: true
